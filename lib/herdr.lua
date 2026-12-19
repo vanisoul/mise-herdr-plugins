@@ -4,6 +4,9 @@
 --   owner/repo            -> herdr plugin install owner/repo
 --   owner/repo/sub/dir    -> herdr plugin install owner/repo/sub/dir
 -- A pinned version is a Git ref (tag, branch or commit) passed as --ref.
+--
+-- Every hook runs the same `herdr plugin` commands against the same
+-- per-user registry, so PackageInstalled reports what the actions change.
 
 local cmd = require("cmd")
 local json = require("json")
@@ -26,17 +29,22 @@ local function trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- Parse "owner/repo[/subdir]" into its parts and a case-insensitive key.
+local function strip_slashes(s)
+    return (s:gsub("^/+", ""):gsub("/+$", ""))
+end
+
+-- Parse "owner/repo[/subdir]". Returns the parts, or nil and a message.
 function M.parse(name)
-    local source = trim(name or ""):gsub("^github:", ""):gsub("/+$", "")
+    local source = strip_slashes(trim(name or ""):gsub("^github:", ""))
     local owner, repo, subdir = source:match("^([^/]+)/([^/]+)/(.+)$")
     if not owner then
         owner, repo = source:match("^([^/]+)/([^/]+)$")
     end
     if not owner then
-        error("invalid herdr package '" .. tostring(name) .. "': expected owner/repo or owner/repo/subdir")
+        return nil, "invalid herdr package '" .. tostring(name) .. "': expected owner/repo or owner/repo/subdir"
     end
     repo = repo:gsub("%.git$", "")
+    -- GitHub owners and repositories are case-insensitive; subdirectories are not.
     local key = (owner .. "/" .. repo):lower()
     if subdir then
         key = key .. "/" .. subdir
@@ -51,6 +59,7 @@ function M.parse(name)
 end
 
 -- Read herdr's plugin registry and index GitHub installs by source key.
+-- Read-only: `herdr plugin list` never changes the registry.
 function M.installed()
     local output = cmd.exec("herdr plugin list --json")
     local ok, data = pcall(json.decode, output)
@@ -67,7 +76,7 @@ function M.installed()
             local key = (source.owner .. "/" .. source.repo):lower()
             local subdir = value(source.subdir)
             if subdir then
-                key = key .. "/" .. subdir:gsub("^/+", ""):gsub("/+$", "")
+                key = key .. "/" .. strip_slashes(subdir)
             end
             by_key[key] = {
                 id = plugin.plugin_id,
@@ -80,13 +89,21 @@ function M.installed()
     return by_key
 end
 
--- The version to report for an installed plugin. A pin matches when it
--- equals the ref it was installed with or the commit it resolved to.
+-- The installed version to report. Versions are opaque strings compared
+-- with ==: a pin matches when it equals the ref the plugin was installed
+-- with or the commit that ref resolved to.
 function M.reported_version(entry, pin)
-    if pin and (pin == entry.requested_ref or pin == entry.resolved_commit) then
-        return pin
+    if pin then
+        if pin == entry.requested_ref or pin == entry.resolved_commit then
+            return pin
+        end
+        return entry.requested_ref or entry.resolved_commit
     end
-    return entry.requested_ref or entry.version or entry.resolved_commit
+    return entry.version or entry.requested_ref or entry.resolved_commit
+end
+
+function M.pin_matches(entry, pin)
+    return pin == nil or M.reported_version(entry, pin) == pin
 end
 
 function M.install(pkg, ref)
@@ -99,6 +116,8 @@ function M.install(pkg, ref)
     cmd.exec(command, { env = env })
 end
 
+-- Refetches the ref recorded at install time, so a pinned branch moves
+-- and a pinned tag or commit stays where it is.
 function M.update(id)
     cmd.exec('herdr plugin update --yes "$HERDR_PLUGIN"', { env = { HERDR_PLUGIN = id } })
 end
@@ -109,6 +128,25 @@ end
 
 function M.spec(pkg, ref)
     return ref and (pkg.source .. "@" .. ref) or pkg.source
+end
+
+-- Run fn for every request, keep going after a failure, and fail the batch
+-- at the end so mise still re-reads the packages that did change.
+function M.each(packages, fn)
+    local failures = {}
+    for _, request in ipairs(packages) do
+        local pkg, err = M.parse(request.name)
+        local ok = pkg ~= nil
+        if ok then
+            ok, err = pcall(fn, request, pkg)
+        end
+        if not ok then
+            table.insert(failures, request.name .. ": " .. tostring(err))
+        end
+    end
+    if #failures > 0 then
+        error(#failures .. " herdr plugin(s) failed:\n  " .. table.concat(failures, "\n  "))
+    end
 end
 
 return M

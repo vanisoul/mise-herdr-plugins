@@ -1,11 +1,15 @@
 local herdr = require("herdr")
 
+-- Read-only: reports every request, never installs or prompts.
 function PLUGIN:PackageInstalled(ctx)
     local installed = herdr.installed()
 
     local results = {}
     for _, request in ipairs(ctx.packages) do
-        local entry = installed[herdr.parse(request.name).key]
+        -- An invalid name is reported missing so the other packages keep
+        -- their status; PackageInstall then fails it with the reason.
+        local pkg = herdr.parse(request.name)
+        local entry = pkg and installed[pkg.key]
         table.insert(results, {
             name = request.name,
             state = entry and "installed" or "missing",
