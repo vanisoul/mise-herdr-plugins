@@ -1,5 +1,7 @@
 # mise-herdr-plugins
 
+[![test](https://github.com/vanisoul/mise-herdr-plugins/actions/workflows/test.yml/badge.svg)](https://github.com/vanisoul/mise-herdr-plugins/actions/workflows/test.yml)
+
 以 [mise package manager plugin](https://mise.jdx.dev/package-plugin-development.html) 規格封裝的 [herdr](https://herdr.dev) 插件管理器。透過 `[bootstrap.packages]` 宣告 herdr 插件，由 mise 負責安裝、升級與清理。
 
 實際操作全部交給 herdr 內建的 `herdr plugin` CLI，插件仍存放在 herdr 自己的 registry（`~/.config/herdr/plugins.json`），mise 不另外保存插件檔案。
@@ -86,6 +88,8 @@ bash tests/run.sh
 ```
 
 `tests/run.sh` 會建立獨立的 mise 目錄，並在 `PATH` 放上記錄參數的假 `herdr`（`tests/fake-herdr`），不會動到真實的 herdr 插件。
+
+GitHub Actions 會在 macOS 與 Linux 上，分別以 README 列出的最低測試版本與最新版 mise 執行同一份測試，並每週排程執行一次。
 
 ## 授權
 
