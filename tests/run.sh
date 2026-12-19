@@ -231,6 +231,11 @@ for order in "v1 v2" "v2 v1"; do
 done
 printf '[bootstrap.packages]\n"herdr:Dup/Repo" = "v1"\n"herdr:dup/repo" = "v1"\n' >mise.toml
 check "same pin under two spellings is allowed" mise bootstrap packages status
+reset_log
+mise bootstrap packages apply >/dev/null 2>&1
+check "two spellings of one source install once" test "$(grep -c '^plugin install' "$FAKE_HERDR_LOG")" = 1
+status_out="$(mise bootstrap packages status 2>&1)"
+check "both spellings report installed" test "$(grep -c 'installed' <<<"$status_out")" = 2
 
 # Plugin ids are opaque manifest ids, not derived from the source.
 cat >"$FAKE_HERDR_STATE" <<'JSON'
