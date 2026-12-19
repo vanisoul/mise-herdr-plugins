@@ -16,7 +16,7 @@
 ```toml
 # ~/.config/mise/config.toml
 [bootstrap.plugins]
-herdr = "https://github.com/vanisoul/mise-herdr-plugins"
+herdr = "https://github.com/vanisoul/mise-herdr-plugins#v0.1.0"
 ```
 
 ```sh
@@ -26,10 +26,10 @@ mise bootstrap plugins apply
 或不寫入設定、直接安裝：
 
 ```sh
-mise plugins install package:herdr https://github.com/vanisoul/mise-herdr-plugins
+mise plugins install package:herdr 'https://github.com/vanisoul/mise-herdr-plugins#v0.1.0'
 ```
 
-不加 `#` 時會取用預設分支。要鎖定發行版本，請在網址後面加上 tag，例如 `https://github.com/vanisoul/mise-herdr-plugins#v0.1.0`。
+`#v0.1.0` 鎖定發行 tag；不加 `#` 時會取用預設分支。改用新版本時，修改 tag 後執行 `mise plugins install --force herdr`，或以 `mise plugins update herdr#<新 tag>` 更新。
 
 ## 使用
 
@@ -86,3 +86,7 @@ bash tests/run.sh
 ```
 
 `tests/run.sh` 會建立獨立的 mise 目錄，並在 `PATH` 放上記錄參數的假 `herdr`（`tests/fake-herdr`），不會動到真實的 herdr 插件。
+
+## 授權
+
+[MIT](LICENSE)
