@@ -153,14 +153,18 @@ function M.spec(pkg, ref)
     return ref and (pkg.source .. "@" .. ref) or pkg.source
 end
 
--- Run fn for every request, keep going after a failure, and fail the batch
--- at the end so mise still re-reads the packages that did change.
+-- Run fn once per source, keep going after a failure, and fail the batch
+-- at the end so mise still re-reads the packages that did change. Two
+-- spellings of one source (same version, see check_conflicts) run once.
 function M.each(packages, fn)
-    local failures = {}
+    local failures, done = {}, {}
     for _, request in ipairs(packages) do
         local pkg, err = M.parse(request.name)
         local ok = pkg ~= nil
-        if ok then
+        if ok and done[pkg.key] then
+            print("skipping " .. request.name .. ": same plugin as " .. done[pkg.key])
+        elseif ok then
+            done[pkg.key] = request.name
             ok, err = pcall(fn, request, pkg)
         end
         if not ok then
