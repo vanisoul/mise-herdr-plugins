@@ -74,10 +74,16 @@ elif sub == "install":
             i += 1
     parts = positional[0].split("/")
     owner, repo, subdir = parts[0], parts[1], "/".join(parts[2:]) or None
-    plugin_id = (owner + "." + (subdir or repo)).lower().replace("/", "-")
+    # Real plugin ids come from each manifest and are opaque. Reinstalling a
+    # source keeps its registered id; a new source gets an id derived here.
+    def same_source(p):
+        return (not p.get("local") and p["owner"].lower() == owner.lower()
+                and p["repo"].lower() == repo.lower() and p.get("subdir") == subdir)
+    existing = [p for p in plugins if same_source(p)]
+    plugin_id = existing[0]["id"] if existing else (owner + "." + (subdir or repo)).lower().replace("/", "-")
     if any(p["id"] == plugin_id and p.get("local") for p in plugins):
         sys.exit("fake-herdr: refusing to install over locally linked plugin " + plugin_id)
-    plugins = [p for p in plugins if p["id"] != plugin_id]
+    plugins = [p for p in plugins if p["id"] != plugin_id and not same_source(p)]
     plugins.append({"id": plugin_id, "owner": owner, "repo": repo, "subdir": subdir,
                     "ref": ref, "version": "1.0.0", "commit": commit(positional[0] + str(ref))})
     save(plugins)

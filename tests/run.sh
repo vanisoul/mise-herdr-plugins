@@ -216,5 +216,35 @@ else
 fi
 check "linked plugin is left in place" grep -q '"linked.tool"' "$FAKE_HERDR_STATE"
 
+# Two spellings of one source with different pins are a config error in
+# either order, and nothing is installed.
+for order in "v1 v2" "v2 v1"; do
+  set -- $order
+  printf '[bootstrap.packages]\n"herdr:Dup/Repo" = "%s"\n"herdr:dup/repo" = "%s"\n' "$1" "$2" >mise.toml
+  reset_log
+  if mise bootstrap packages apply >/dev/null 2>&1; then
+    fail "conflicting spellings fail apply ($order)"
+  else
+    ok "conflicting spellings fail apply ($order)"
+  fi
+  check "conflicting spellings install nothing ($order)" log_lacks_mutation
+done
+printf '[bootstrap.packages]\n"herdr:Dup/Repo" = "v1"\n"herdr:dup/repo" = "v1"\n' >mise.toml
+check "same pin under two spellings is allowed" mise bootstrap packages status
+
+# Plugin ids are opaque manifest ids, not derived from the source.
+cat >"$FAKE_HERDR_STATE" <<'JSON'
+[{"id": "custom-id", "owner": "opaque", "repo": "source", "subdir": null,
+  "ref": "v1", "version": "1.0.0", "commit": "c1"}]
+JSON
+printf '[bootstrap.packages]\n"herdr:opaque/source" = "v1"\n' >mise.toml
+reset_log
+mise bootstrap packages upgrade >/dev/null 2>&1
+check "upgrade uses the registered opaque id" log_has "plugin update --yes custom-id"
+printf '[bootstrap.packages]\n"herdr:opaque/source" = "v2"\n' >mise.toml
+mise bootstrap packages apply >/dev/null 2>&1
+check "reinstall keeps one registry entry per source" test "$(registry_ids)" = "custom-id"
+check "reinstall moves the opaque-id plugin to the new pin" test "$(registry_field custom-id ref)" = "v2"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
