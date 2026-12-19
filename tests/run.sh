@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Isolated end-to-end tests: a throwaway mise home and a fake `herdr` on PATH.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$TMP/bin" "$TMP/proj" "$TMP/cfg"
+ln -s "$ROOT/tests/fake-herdr" "$TMP/bin/herdr"
+
+export MISE_DATA_DIR="$TMP/data" MISE_STATE_DIR="$TMP/state" MISE_CACHE_DIR="$TMP/cache"
+export MISE_CONFIG_DIR="$TMP/cfg" MISE_GLOBAL_CONFIG_FILE="$TMP/cfg/config.toml"
+export MISE_TRUSTED_CONFIG_PATHS="$TMP/proj" MISE_YES=1
+export FAKE_HERDR_STATE="$TMP/state.json" FAKE_HERDR_LOG="$TMP/herdr.log"
+export PATH="$TMP/bin:$PATH"
+unset FAKE_HERDR_FAIL
+
+PASS=0
+FAIL=0
+
+ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+
+check() {
+  local name="$1"
+  shift
+  if "$@"; then ok "$name"; else fail "$name"; fi
+}
+
+log_has() { grep -qxF -- "$1" "$FAKE_HERDR_LOG"; }
+log_lacks_mutation() { ! grep -qvE '^plugin list --json$' "$FAKE_HERDR_LOG"; }
+reset_log() { : >"$FAKE_HERDR_LOG"; }
+registry_ids() { python3 -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(open(sys.argv[1])))))' "$FAKE_HERDR_STATE"; }
+registry_field() {
+  python3 -c 'import json,sys; print([p for p in json.load(open(sys.argv[1])) if p["id"]==sys.argv[2]][0][sys.argv[3]])' \
+    "$FAKE_HERDR_STATE" "$1" "$2"
+}
+
+mise plugins link herdr "$ROOT" >/dev/null 2>&1
+cd "$TMP/proj"
+
+# Empty config: no herdr calls at all.
+: >"$FAKE_HERDR_LOG"
+mise bootstrap packages status >/dev/null 2>&1 || true
+check "empty config leaves herdr untouched" log_lacks_mutation
+
+# A plugin that is already installed outside mise.
+cat >"$FAKE_HERDR_STATE" <<'JSON'
+[{"id": "pre.existing", "owner": "pre", "repo": "existing", "subdir": null,
+  "ref": null, "version": "0.1.0", "commit": "abc"}]
+JSON
+
+cat >mise.toml <<'TOML'
+[bootstrap.packages]
+"herdr:pre/existing" = "latest"
+"herdr:Owner/plugin-c" = "latest"
+"herdr:owner/mono/plugins/x" = "v1.2.0"
+TOML
+
+reset_log
+status_out="$(mise bootstrap packages status 2>&1)"
+check "status is read-only" log_lacks_mutation
+check "status reports missing packages" grep -q 'Owner/plugin-c.*missing' <<<"$status_out"
+check "status reports existing package" grep -q 'pre/existing.*installed' <<<"$status_out"
+
+reset_log
+mise bootstrap packages apply --dry-run >/dev/null 2>&1
+check "apply --dry-run changes nothing" log_lacks_mutation
+
+reset_log
+mise bootstrap packages apply >/dev/null 2>&1
+check "apply installs latest package" log_has "plugin install --yes Owner/plugin-c"
+check "apply installs pinned subdir package" log_has "plugin install --yes --ref v1.2.0 owner/mono/plugins/x"
+check "apply skips already-installed package" bash -c "! grep -q 'install.*pre/existing' '$FAKE_HERDR_LOG'"
+
+reset_log
+mise bootstrap packages apply >/dev/null 2>&1
+check "second apply is a no-op" log_lacks_mutation
+
+# Changing a pin reinstalls at the new ref.
+sed -i.bak 's/"v1.2.0"/"v1.3.0"/' mise.toml
+reset_log
+mise bootstrap packages apply >/dev/null 2>&1
+check "changed pin reinstalls at new ref" log_has "plugin install --yes --ref v1.3.0 owner/mono/plugins/x"
+check "registry records new ref" test "$(registry_field owner.plugins-x ref)" = "v1.3.0"
+
+# Upgrade touches only unpinned packages in the batch.
+reset_log
+mise bootstrap packages upgrade --dry-run >/dev/null 2>&1
+check "upgrade --dry-run changes nothing" log_lacks_mutation
+
+reset_log
+mise bootstrap packages upgrade herdr:Owner/plugin-c >/dev/null 2>&1
+check "upgrade subset updates only that plugin" log_has "plugin update --yes owner.plugin-c"
+check "upgrade subset leaves others alone" bash -c "! grep -q 'pre.existing' '$FAKE_HERDR_LOG'"
+
+reset_log
+mise bootstrap packages upgrade >/dev/null 2>&1
+check "upgrade skips pinned plugin" bash -c "! grep -qE 'update.*owner.plugins-x|install.*mono' '$FAKE_HERDR_LOG'"
+
+# A failing action surfaces as an error.
+cat >mise.toml <<'TOML'
+[bootstrap.packages]
+"herdr:pre/existing" = "latest"
+"herdr:Owner/plugin-c" = "latest"
+"herdr:owner/mono/plugins/x" = "v1.3.0"
+"herdr:broken/plugin" = "latest"
+TOML
+export FAKE_HERDR_FAIL=install
+if mise bootstrap packages apply >/dev/null 2>&1; then
+  fail "failing install exits non-zero"
+else
+  ok "failing install exits non-zero"
+fi
+unset FAKE_HERDR_FAIL
+
+# Prune removes only what mise installed and is no longer declared.
+cat >mise.toml <<'TOML'
+[bootstrap.packages]
+"herdr:owner/mono/plugins/x" = "v1.3.0"
+TOML
+reset_log
+mise bootstrap packages prune --manager herdr --dry-run >/dev/null 2>&1
+check "prune --dry-run changes nothing" log_lacks_mutation
+
+reset_log
+mise bootstrap packages prune --manager herdr >/dev/null 2>&1
+check "prune uninstalls mise-installed plugin" log_has "plugin uninstall owner.plugin-c"
+check "prune keeps pre-existing plugin" bash -c "! grep -q 'uninstall pre.existing' '$FAKE_HERDR_LOG'"
+check "prune keeps declared plugin" bash -c "! grep -q 'uninstall owner.plugins-x' '$FAKE_HERDR_LOG'"
+check "registry after prune" test "$(registry_ids)" = "owner.plugins-x pre.existing"
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

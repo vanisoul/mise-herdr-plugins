@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Fake `herdr plugin` CLI for tests.
+
+Keeps a registry in $FAKE_HERDR_STATE (JSON) and appends each call to
+$FAKE_HERDR_LOG. Set FAKE_HERDR_FAIL=<subcommand> to make that subcommand fail.
+"""
+import hashlib
+import json
+import os
+import sys
+
+state_path = os.environ["FAKE_HERDR_STATE"]
+log_path = os.environ["FAKE_HERDR_LOG"]
+args = sys.argv[1:]
+
+with open(log_path, "a", encoding="utf-8") as log:
+    log.write(" ".join(args) + "\n")
+
+
+def load():
+    if not os.path.exists(state_path):
+        return []
+    with open(state_path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def save(plugins):
+    with open(state_path, "w", encoding="utf-8") as fh:
+        json.dump(plugins, fh, indent=1)
+
+
+def commit(seed):
+    return hashlib.sha1(seed.encode()).hexdigest()
+
+
+if len(args) < 2 or args[0] != "plugin":
+    sys.exit("fake-herdr: unsupported command: " + " ".join(args))
+
+sub, rest = args[1], args[2:]
+if os.environ.get("FAKE_HERDR_FAIL") == sub:
+    sys.exit("fake-herdr: forced failure for " + sub)
+
+plugins = load()
+
+if sub == "list":
+    out = []
+    for p in plugins:
+        source = {"kind": "github", "owner": p["owner"], "repo": p["repo"],
+                  "resolved_commit": p["commit"]}
+        if p.get("subdir"):
+            source["subdir"] = p["subdir"]
+        if p.get("ref"):
+            source["requested_ref"] = p["ref"]
+        out.append({"plugin_id": p["id"], "version": p["version"], "enabled": True,
+                    "source": source})
+    print(json.dumps({"id": "cli:plugin", "result": {"plugins": out, "type": "plugin_list"}}))
+
+elif sub == "install":
+    ref = None
+    positional = []
+    i = 0
+    while i < len(rest):
+        if rest[i] == "--ref":
+            ref = rest[i + 1]
+            i += 2
+        elif rest[i] in ("-y", "--yes"):
+            i += 1
+        else:
+            positional.append(rest[i])
+            i += 1
+    parts = positional[0].split("/")
+    owner, repo, subdir = parts[0], parts[1], "/".join(parts[2:]) or None
+    plugin_id = (owner + "." + (subdir or repo)).lower().replace("/", "-")
+    plugins = [p for p in plugins if p["id"] != plugin_id]
+    plugins.append({"id": plugin_id, "owner": owner, "repo": repo, "subdir": subdir,
+                    "ref": ref, "version": "1.0.0", "commit": commit(positional[0] + str(ref))})
+    save(plugins)
+    print("installed " + plugin_id)
+
+elif sub == "update":
+    ids = [a for a in rest if not a.startswith("-")]
+    for p in plugins:
+        if p["id"] in ids:
+            p["version"] = "1.1.0"
+            p["commit"] = commit(p["commit"])
+    save(plugins)
+
+elif sub == "uninstall":
+    plugins = [p for p in plugins if p["id"] != rest[0]]
+    save(plugins)
+
+else:
+    sys.exit("fake-herdr: unsupported subcommand " + sub)
