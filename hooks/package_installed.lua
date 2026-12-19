@@ -2,6 +2,7 @@ local herdr = require("herdr")
 
 -- Read-only: reports every request, never installs or prompts.
 function PLUGIN:PackageInstalled(ctx)
+    herdr.check_conflicts(ctx.packages)
     local installed = herdr.installed()
 
     local results = {}

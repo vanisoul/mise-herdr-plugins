@@ -102,6 +102,29 @@ function M.reported_version(entry, pin)
     return entry.version or entry.requested_ref or entry.resolved_commit
 end
 
+-- mise treats differently spelled keys as separate requests. Reject two
+-- spellings of one source that ask for different refs, so the result does
+-- not depend on declaration order.
+function M.check_conflicts(packages)
+    local seen, conflicts = {}, {}
+    for _, request in ipairs(packages) do
+        local pkg = M.parse(request.name)
+        if pkg then
+            local version = request.version or "latest"
+            local first = seen[pkg.key]
+            if not first then
+                seen[pkg.key] = { name = request.name, version = version }
+            elseif first.version ~= version then
+                table.insert(conflicts, first.name .. " = " .. first.version .. " vs " .. request.name .. " = " .. version)
+            end
+        end
+    end
+    if #conflicts > 0 then
+        error("conflicting herdr declarations for the same plugin; spell each source one way:\n  "
+            .. table.concat(conflicts, "\n  "))
+    end
+end
+
 function M.pin_matches(entry, pin)
     return pin == nil or M.reported_version(entry, pin) == pin
 end

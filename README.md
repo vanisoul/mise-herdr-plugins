@@ -74,6 +74,7 @@ mise bootstrap packages prune --manager herdr   # 移除由 mise 安裝、且已
 - 只管理從 GitHub 安裝的插件；以 `herdr plugin link` 連結的本機插件不會被視為已安裝。herdr 不允許蓋過已連結的本機插件，請先 `herdr plugin unlink`。
 - 在命令列指名套件時（例如 `mise bootstrap packages upgrade herdr:owner/repo`），mise 不會帶入設定中的鎖定版本。插件此時只會在原本的 ref 上原地更新，不會因此解除鎖定。
 - 宣告改成 `latest` 時，已用某個 ref 安裝的插件會被視為已安裝，並維持原本的 ref。若要改回預設分支，請先 `herdr plugin uninstall`，再執行 `apply`。
+- 同一個來源用不同拼法宣告（例如 `herdr:Owner/Repo` 與 `herdr:owner/repo`）且版本不同時，會視為設定錯誤並停止，不會依宣告順序決定最後的 ref。請每個來源只用一種拼法。
 - 套件名稱格式錯誤時，該項目會顯示為 `missing`，並在 `apply` 時回報原因；同一批的其他插件仍會繼續安裝，最後整批回報失敗。
 
 ## 開發與測試
