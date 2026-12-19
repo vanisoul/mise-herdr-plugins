@@ -6,8 +6,9 @@
 
 ## 需求
 
-- mise 2026.12 以上（需支援 package manager plugin）
-- `herdr` 需在 `PATH` 上，或列在全域 `[tools]`
+- mise：已在 2026.12.6 測試（需支援 package manager plugin）
+- herdr：已在 0.9.5 測試。`herdr` 需在 `PATH` 上，或列在全域 `[tools]`；專案層級的 `[tools]` 不會傳給 hook
+- hook 只執行 `herdr`。herdr 安裝時會用 `git` clone，插件的建置命令也可能需要其他工具（例如 `bash`、`cargo`），請依各插件說明自行安裝
 - 平台：macOS、Linux
 
 ## 安裝
@@ -27,6 +28,8 @@ mise bootstrap plugins apply
 ```sh
 mise plugins install package:herdr https://github.com/vanisoul/mise-herdr-plugins
 ```
+
+不加 `#` 時會取用預設分支。要鎖定發行版本，請在網址後面加上 tag，例如 `https://github.com/vanisoul/mise-herdr-plugins#v0.1.0`。
 
 ## 使用
 
@@ -52,7 +55,7 @@ mise bootstrap packages use -g herdr:vjeantet/herdr-palette@v0.2.2
 ```sh
 mise bootstrap packages status                  # 檢查狀態（唯讀）
 mise bootstrap packages apply                   # 補裝缺少或 ref 不符的插件
-mise bootstrap packages upgrade                 # 更新未鎖定版本的插件
+mise bootstrap packages upgrade                 # 更新已安裝的插件；鎖定的插件會沿用原本的 ref
 mise bootstrap packages prune --manager herdr   # 移除由 mise 安裝、且已不再宣告的插件
 ```
 
@@ -62,13 +65,16 @@ mise bootstrap packages prune --manager herdr   # 移除由 mise 安裝、且已
 | --- | --- | --- |
 | `PackageInstalled` | `herdr plugin list --json` | 以 `source.owner/repo/subdir` 比對（owner/repo 不分大小寫），只讀不寫 |
 | `PackageInstall` | `herdr plugin install --yes [--ref REF] SOURCE` | 安裝缺少的插件；ref 不同時以新 ref 重新安裝，herdr 會保留插件的 config 與 state |
-| `PackageUpgrade` | `herdr plugin update --yes PLUGIN_ID` | 只更新本批次中未鎖定版本的插件；鎖定 ref 的插件會略過。若先前以 ref 安裝、現在改為 `latest`，會改用預設分支重新安裝 |
+| `PackageUpgrade` | `herdr plugin update --yes PLUGIN_ID`，或 `herdr plugin install --yes --ref REF SOURCE` | 只處理本批次的插件。herdr 會重新抓取安裝時記錄的 ref：未鎖定的跟著預設分支，鎖在分支的跟著該分支，鎖在 tag 或 commit 的維持不變。若實際安裝的 ref 跟鎖定值不同，改用鎖定值重新安裝 |
 | `PackageUninstall` | `herdr plugin uninstall PLUGIN_ID` | 只移除 mise 交付的插件 |
 
 - 版本比對：鎖定的版本等於安裝時的 `requested_ref`，或等於 `resolved_commit`，即視為一致；其餘情況視為版本不符並重新安裝。
 - `latest` 宣告的已安裝版本顯示為插件 manifest 的 `version`。
 - `--yes` 會略過 herdr 的互動式信任確認，插件的建置命令會直接執行。請只宣告你信任的來源。
-- 只管理從 GitHub 安裝的插件；以 `herdr plugin link` 連結的本機插件不會被視為已安裝。
+- 只管理從 GitHub 安裝的插件；以 `herdr plugin link` 連結的本機插件不會被視為已安裝。herdr 不允許蓋過已連結的本機插件，請先 `herdr plugin unlink`。
+- 在命令列指名套件時（例如 `mise bootstrap packages upgrade herdr:owner/repo`），mise 不會帶入設定中的鎖定版本。插件此時只會在原本的 ref 上原地更新，不會因此解除鎖定。
+- 宣告改成 `latest` 時，已用某個 ref 安裝的插件會被視為已安裝，並維持原本的 ref。若要改回預設分支，請先 `herdr plugin uninstall`，再執行 `apply`。
+- 套件名稱格式錯誤時，該項目會顯示為 `missing`，並在 `apply` 時回報原因；同一批的其他插件仍會繼續安裝，最後整批回報失敗。
 
 ## 開發與測試
 
