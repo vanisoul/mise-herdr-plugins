@@ -45,6 +45,10 @@ plugins = load()
 if sub == "list":
     out = []
     for p in plugins:
+        if p.get("local"):
+            out.append({"plugin_id": p["id"], "version": p["version"], "enabled": True,
+                        "source": {"kind": "local", "path": "/tmp/" + p["id"]}})
+            continue
         source = {"kind": "github", "owner": p["owner"], "repo": p["repo"],
                   "resolved_commit": p["commit"]}
         if p.get("subdir"):
@@ -71,6 +75,8 @@ elif sub == "install":
     parts = positional[0].split("/")
     owner, repo, subdir = parts[0], parts[1], "/".join(parts[2:]) or None
     plugin_id = (owner + "." + (subdir or repo)).lower().replace("/", "-")
+    if any(p["id"] == plugin_id and p.get("local") for p in plugins):
+        sys.exit("fake-herdr: refusing to install over locally linked plugin " + plugin_id)
     plugins = [p for p in plugins if p["id"] != plugin_id]
     plugins.append({"id": plugin_id, "owner": owner, "repo": repo, "subdir": subdir,
                     "ref": ref, "version": "1.0.0", "commit": commit(positional[0] + str(ref))})

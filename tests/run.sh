@@ -182,5 +182,39 @@ check "prune keeps pre-existing plugin" bash -c "! grep -q 'uninstall pre.existi
 check "prune keeps declared plugin" bash -c "! grep -q 'uninstall owner.plugins-x' '$FAKE_HERDR_LOG'"
 check "registry after prune" bash -c "! grep -q '\"owner.plugin-c\"' '$FAKE_HERDR_STATE' && grep -q '\"pre.existing\"' '$FAKE_HERDR_STATE'"
 
+# Source spellings that name the same GitHub plugin, a subdirectory whose
+# case differs, and a locally linked plugin with the same id.
+cat >"$FAKE_HERDR_STATE" <<'JSON'
+[{"id": "norm.repo", "owner": "Norm", "repo": "Repo", "subdir": null,
+  "ref": null, "version": "2.0.0", "commit": "n1"},
+ {"id": "mono.plugins-y", "owner": "mono", "repo": "repo", "subdir": "plugins/y",
+  "ref": null, "version": "1.0.0", "commit": "m1"},
+ {"id": "linked.tool", "local": true, "version": "0.0.1"}]
+JSON
+cat >mise.toml <<'TOML'
+[bootstrap.packages]
+"herdr:norm/repo.git" = "latest"
+"herdr:/NORM/REPO/" = "latest"
+"herdr:mono/repo/plugins/y/" = "latest"
+"herdr:mono/repo/Plugins/Y" = "latest"
+"herdr:linked/tool" = "latest"
+"herdr:github:norm/repo" = "latest"
+TOML
+status_out="$(mise bootstrap packages status 2>&1 || true)"
+check "name with .git suffix matches" grep -qE 'norm/repo\.git +2\.0\.0 +installed' <<<"$status_out"
+check "name with slashes and other case matches" grep -qE '/NORM/REPO/ +2\.0\.0 +installed' <<<"$status_out"
+check "name with github: prefix matches" grep -qE 'github:norm/repo +2\.0\.0 +installed' <<<"$status_out"
+check "subdir with trailing slash matches" grep -qE 'mono/repo/plugins/y/ +1\.0\.0 +installed' <<<"$status_out"
+check "subdir case is significant" grep -qE 'mono/repo/Plugins/Y +missing' <<<"$status_out"
+check "locally linked plugin is not a GitHub install" grep -qE 'linked/tool +missing' <<<"$status_out"
+
+reset_log
+if mise bootstrap packages apply herdr:linked/tool >/dev/null 2>&1; then
+  fail "install over a linked plugin fails"
+else
+  ok "install over a linked plugin fails"
+fi
+check "linked plugin is left in place" grep -q '"linked.tool"' "$FAKE_HERDR_STATE"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
